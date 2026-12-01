@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Dodge — one prompt game</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #050510; height: 100%; overflow: hidden; }
+  #game { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game" width="540" height="960"></canvas>
+<script>
+'use strict';
+// STAR DODGE — a tiny browser game built from one prompt:
+// "a rocket dodges falling asteroids. Arrow keys to steer, score climbs the
+//  longer you survive, one hit ends the run, press R to restart."
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const W = 540, H = 960;
+
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === 'r' || e.key === 'R') reset();
+  if (e.key === 'p' || e.key === 'P') paused = !paused;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.key] = false; });
+
+let stars = [];
+for (let i = 0; i < 130; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.8 + 0.4, s: Math.random() * 30 + 12 });
+}
+
+let rocket, rocks, score, dodged, spawnT, elapsed, over, paused, best;
+
+function reset() {
+  rocket = { x: W / 2, y: H - 140, vx: 0, vy: 0, r: 16 };
+  rocks = [];
+  score = 0; dodged = 0; spawnT = 0; elapsed = 0; over = false; paused = false;
+}
+reset();
+best = 0;
+
+// Read-only hook for the capture script in this session (score / game-over state).
+window.__starDodge = {
+  get state() {
+    return {
+      score, over, elapsed, dodged,
+      rocket: { x: rocket.x, y: rocket.y },
+      rocks: rocks.map(k => ({ x: k.x, y: k.y, r: k.r, vy: k.vy })),
+    };
+  }
+};
+
+function spawnRock() {
+  const r = 12 + Math.random() * 22;
+  const speed = 100 + Math.random() * 60 + elapsed * 1.0;
+  rocks.push({
+    x: 30 + Math.random() * (W - 60), y: -50,
+    r, vy: speed, rot: Math.random() * Math.PI * 2, vr: (Math.random() - 0.5) * 1.6,
+    pts: Array.from({ length: 9 }, (_, i) => {
+      const a = (i / 9) * Math.PI * 2;
+      const rr = r * (0.72 + Math.random() * 0.4);
+      return [Math.cos(a) * rr, Math.sin(a) * rr];
+    })
+  });
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!paused) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+function update(dt) {
+  for (const s of stars) { s.y += s.s * dt; if (s.y > H) { s.y = -2; s.x = Math.random() * W; } }
+  if (over) return;
+  elapsed += dt;
+  score = Math.floor(elapsed * 10) + dodged * 25;
+
+  const acc = 1400;
+  if (keys['ArrowLeft'] || keys['a']) rocket.vx -= acc * dt;
+  if (keys['ArrowRight'] || keys['d']) rocket.vx += acc * dt;
+  if (keys['ArrowUp'] || keys['w']) rocket.vy -= acc * dt;
+  if (keys['ArrowDown'] || keys['s']) rocket.vy += acc * dt;
+  rocket.vx *= Math.pow(0.12, dt);
+  rocket.vy *= Math.pow(0.12, dt);
+  rocket.x = Math.max(24, Math.min(W - 24, rocket.x + rocket.vx * dt));
+  rocket.y = Math.max(120, Math.min(H - 60, rocket.y + rocket.vy * dt));
+
+  spawnT -= dt;
+  if (spawnT <= 0) { spawnRock(); spawnT = Math.max(0.40, 1.1 - elapsed * 0.006); }
+
+  for (const k of rocks) {
+    k.y += k.vy * dt;
+    k.rot += k.vr * dt;
+    if (k.y - k.r > H) { dodged++; }
+  }
+  rocks = rocks.filter(k => k.y - k.r <= H + 20);
+
+  for (const k of rocks) {
+    const dx = k.x - rocket.x, dy = k.y - rocket.y;
+    const rr = k.r * 0.82 + rocket.r * 0.8;
+    if (dx * dx + dy * dy < rr * rr) { over = true; best = Math.max(best, score); break; }
+  }
+}
+
+function drawRocket() {
+  ctx.save();
+  ctx.translate(rocket.x, rocket.y);
+  // flame
+  const fl = 16 + Math.random() * 14;
+  const grad = ctx.createLinearGradient(0, 14, 0, 14 + fl + 18);
+  grad.addColorStop(0, '#ffe259');
+  grad.addColorStop(0.5, '#ff7b00');
+  grad.addColorStop(1, 'rgba(255,60,0,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-8, 14); ctx.lineTo(0, 14 + fl + 18); ctx.lineTo(8, 14); ctx.closePath(); ctx.fill();
+  // body
+  ctx.fillStyle = '#e8f4ff';
+  ctx.beginPath();
+  ctx.moveTo(0, -26); ctx.quadraticCurveTo(12, -6, 10, 12); ctx.lineTo(-10, 12);
+  ctx.quadraticCurveTo(-12, -6, 0, -26); ctx.fill();
+  ctx.fillStyle = '#ff2e63';
+  ctx.beginPath(); ctx.moveTo(0, -26); ctx.lineTo(6, -6); ctx.lineTo(-6, -6); ctx.closePath(); ctx.fill();
+  // fins
+  ctx.fillStyle = '#08d9d6';
+  ctx.beginPath(); ctx.moveTo(-10, 4); ctx.lineTo(-22, 18); ctx.lineTo(-10, 16); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(10, 4); ctx.lineTo(22, 18); ctx.lineTo(10, 16); ctx.closePath(); ctx.fill();
+  // window
+  ctx.fillStyle = '#0f3460';
+  ctx.beginPath(); ctx.arc(0, -4, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function draw() {
+  ctx.fillStyle = '#050510';
+  ctx.fillRect(0, 0, W, H);
+  // stars
+  for (const s of stars) {
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.35 + (s.r / 2.2) * 0.6) + ')';
+    ctx.fillRect(s.x, s.y, s.r, s.r);
+  }
+  // nebula blobs
+  ctx.fillStyle = 'rgba(88,28,135,0.16)';
+  ctx.beginPath(); ctx.arc(110, 240, 130, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(8,120,130,0.14)';
+  ctx.beginPath(); ctx.arc(450, 640, 150, 0, Math.PI * 2); ctx.fill();
+
+  // rocks
+  for (const k of rocks) {
+    ctx.save();
+    ctx.translate(k.x, k.y); ctx.rotate(k.rot);
+    ctx.fillStyle = '#8d7d6b';
+    ctx.strokeStyle = '#5d5347';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(k.pts[0][0], k.pts[0][1]);
+    for (let i = 1; i < k.pts.length; i++) ctx.lineTo(k.pts[i][0], k.pts[i][1]);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath(); ctx.arc(-k.r * 0.25, -k.r * 0.15, k.r * 0.22, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(k.r * 0.3, k.r * 0.3, k.r * 0.16, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  if (!over) drawRocket();
+
+  // HUD
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.font = '700 64px system-ui, sans-serif';
+  ctx.fillText(String(score), W / 2, 84);
+  ctx.font = '600 20px system-ui, sans-serif';
+  ctx.fillStyle = '#08d9d6';
+  ctx.fillText('S T A R   D O D G E', W / 2, 116);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '500 17px system-ui, sans-serif';
+  ctx.fillText('← → ↑ ↓ steer   ·   R restart', W / 2, H - 26);
+
+  if (over) {
+    ctx.fillStyle = 'rgba(5,5,16,0.72)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ff2e63';
+    ctx.font = '800 58px system-ui, sans-serif';
+    ctx.fillText('GAME OVER', W / 2, H / 2 - 60);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 44px system-ui, sans-serif';
+    ctx.fillText('SCORE ' + score, W / 2, H / 2 + 6);
+    ctx.fillStyle = '#ffe259';
+    ctx.font = '600 24px system-ui, sans-serif';
+    ctx.fillText('BEST ' + best, W / 2, H / 2 + 52);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = '600 24px system-ui, sans-serif';
+    ctx.fillText('press R to fly again', W / 2, H / 2 + 110);
+  }
+  if (paused && !over) {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = '700 40px system-ui, sans-serif';
+    ctx.fillText('PAUSED', W / 2, H / 2);
+  }
+}
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
